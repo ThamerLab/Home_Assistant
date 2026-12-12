@@ -11,8 +11,8 @@ This Blueprint is intentionally self-contained. **No helper entities are require
 You only select:
 
 - Occupancy / motion sensors.
-- Regular bathroom lights.
-- One dedicated Night Low Light.
+- Day Lights (one or more lights).
+- Night Lights (one or more gentle lights).
 - Exhaust fan targets.
 - The timing and safety options you want.
 
@@ -23,11 +23,11 @@ Everything else is handled inside the Blueprint.
 - One or more occupancy/motion sensors.
 - Aggregate occupancy: any sensor ON = occupied; all sensors OFF = vacant.
 - Optional automatic light ON.
-- Configurable Night Low Light window.
-- During the night window, automatic lighting turns ON only the dedicated Low Light.
-- Outside the night window, automatic lighting turns ON the regular lights plus the Low Light.
+- Configurable day/night lighting window, including overnight periods.
+- At night, turns ON Night Lights and turns OFF day-only lights.
+- During the day, turns ON the union of Day Lights and Night Lights.
 - Optional automatic fan ON.
-- Independent Light ON and Fan ON delays.
+- Immediate automatic light and fan startup (no ON delays).
 - Independent Light OFF and Fan OFF delays.
 - Forgotten-light safety timeout while the bathroom is already vacant.
 - Forgotten-fan safety timeout while the bathroom is already vacant.
@@ -43,15 +43,13 @@ Everything else is handled inside the Blueprint.
 | Input | Default | Purpose |
 |---|---:|---|
 | Occupancy / Motion Sensors | — | Any ON means occupied; all OFF means vacant |
-| Bathroom Lights | — | Regular/daytime bathroom lights |
-| Night Low Light | — | Dedicated low light used alone during the night window and together with regular lights during the day |
-| Night Low Light Start | 23:00 | Start of low-light-only automatic lighting |
-| Night Low Light End | 08:00 | End of low-light-only automatic lighting |
-| Exhaust Fan | — | Fan or switch entities controlled by the Blueprint |
+| Day Lights | — | Select one or more daytime lights (`light` only) |
+| Night Lights | — | Select one or more night lights (`light` only); included in daytime lighting |
+| Night Lighting Start | 23:00 | Start of low-light-only automatic lighting |
+| Night Lighting End | 08:00 | End of low-light-only automatic lighting |
+| Exhaust Fan / Relay Switch | — | Fan or switch entities controlled by the Blueprint |
 | Automatically Turn On Lights | ON | Enables occupancy-based automatic light startup |
 | Automatically Turn On Fan | ON | Enables occupancy-based automatic fan startup |
-| Light ON Delay | 0 sec | Occupancy duration required before lights start |
-| Fan ON Delay | 0 sec | Occupancy duration required before fan starts |
 | Light OFF Delay | 90 sec | Continuous vacancy before lights are turned OFF |
 | Fan OFF Delay | 420 sec | Continuous vacancy before fan is turned OFF |
 | Forgotten Light Safety | ON | Protects against a light being switched ON while the bathroom is already vacant |
@@ -73,30 +71,20 @@ The Blueprint combines all selected sensors into one logical bathroom state:
 
 A sensor becoming OFF while another sensor remains ON does not count as vacancy.
 
-### Step 2 — Automatic Light Start and Night Low Light
+### Step 2 — Immediate Day/Night Lighting
 
-The Light ON trigger itself uses Home Assistant's `for:` timer.
+When aggregate occupancy changes to occupied and automatic light ON is enabled, lighting starts immediately.
 
-The aggregate occupied condition must remain continuously true for Light ON Delay. If occupancy ends before the timer completes, the trigger does not fire.
+- **Inside Night Lighting Start → Night Lighting End:** turn ON Night Lights and turn OFF any day-only lights.
+- **Outside that window:** turn ON all Day Lights and Night Lights (duplicates are removed).
 
-When it fires, the current local Home Assistant time selects the lighting target:
+The default night window is **23:00 → 08:00** and crosses midnight. Equal start and end times disable night mode. The mode is chosen at the start of occupancy; crossing a time boundary alone does not switch lights during an occupied visit.
 
-- **Inside Night Low Light Start → Night Low Light End:** turn ON only the dedicated Night Low Light.
-- **Outside that window:** turn ON the regular Bathroom Lights **and** the Night Low Light.
+Startup Verification checks the expected lighting states and creates a diagnostic notification if they are not confirmed.
 
-The default night window is **23:00 → 08:00** and correctly crosses midnight.
+### Step 3 — Immediate Fan Start
 
-The selected lighting target is then verified. If the expected light set does not report ON within Startup Verification, a persistent diagnostic notification is created.
-
-Set Light ON Delay to 0 for immediate lighting.
-
-### Step 3 — Automatic Fan Start
-
-The fan has its own independent template trigger and `for:` timer.
-
-Occupancy must remain continuously active for Fan ON Delay before the fan trigger fires. The action then turns the fan ON and verifies the result.
-
-A useful configuration is Light ON Delay = 0 and Fan ON Delay = 60 seconds, which prevents a very short bathroom visit from starting the exhaust fan.
+The fan starts independently and immediately when aggregate occupancy changes to occupied, if automatic fan ON is enabled. Fan/switch targets are verified as before.
 
 ### Step 4 — Normal Vacancy Shutdown
 
@@ -107,7 +95,7 @@ The Blueprint has two independent vacancy triggers:
 
 Because the delays live in the triggers as `for:` durations, returning occupancy before a timer completes resets that timer automatically.
 
-Light shutdown always turns OFF **both** the regular Bathroom Lights and the dedicated Night Low Light, regardless of which lighting mode started them.
+Light shutdown always turns OFF **all** Day Lights and Night Lights, regardless of which lighting mode started them.
 
 ### Step 5 — Manual ON During an Occupied Visit
 
@@ -121,7 +109,7 @@ The Blueprint intentionally treats the bathroom state as the source of truth ins
 
 This is the forgotten-device protection.
 
-If any regular bathroom light **or the dedicated Night Low Light** is ON while:
+If any selected day or night light is ON while:
 
 - The bathroom is fully vacant.
 - Forgotten Light Safety is enabled.
@@ -138,7 +126,7 @@ If occupancy returns:
 
 - The normal vacancy OFF actions re-check occupancy before changing devices.
 - Forgotten-device safety template timers stop because the bathroom is no longer vacant.
-- Automatic ON behavior can run again according to the configured ON delays.
+- Automatic ON behavior can run again immediately.
 
 The Blueprint uses `mode: parallel` so safety checks and independent device timers do not cancel one another.
 
@@ -186,11 +174,11 @@ Unknown or unavailable sensors are not treated as OFF, which makes automatic shu
 
 With the default `23:00 → 08:00`:
 
-- 22:59:59 → regular lights + Low Light.
-- 23:00:00 → Low Light only.
-- 00:00:00 → Low Light only.
-- 07:59:59 → Low Light only.
-- 08:00:00 → regular lights + Low Light.
+- 22:59:59 → all day and night lights.
+- 23:00:00 → Night Lights only.
+- 00:00:00 → Night Lights only.
+- 07:59:59 → Night Lights only.
+- 08:00:00 → all day and night lights.
 
 The start time is inclusive and the end time is exclusive.
 
@@ -198,8 +186,6 @@ The start time is inclusive and the end time is exclusive.
 
 ### Main Bathroom
 
-- Light ON Delay: 0 sec.
-- Fan ON Delay: 30–60 sec.
 - Light OFF Delay: 90 sec.
 - Fan OFF Delay: 420 sec.
 - Forgotten Light Safety: 30 min.
@@ -207,8 +193,6 @@ The start time is inclusive and the end time is exclusive.
 
 ### Guest Bathroom
 
-- Light ON Delay: 0 sec.
-- Fan ON Delay: 60 sec.
 - Light OFF Delay: 120 sec.
 - Fan OFF Delay: 600 sec.
 - Forgotten Light Safety: 30 min.
@@ -226,7 +210,7 @@ It executes exactly 100 deterministic scenarios covering:
 
 - Automatic light enabled/disabled.
 - Automatic fan enabled/disabled.
-- Different ON delays.
+- Immediate ON behavior without configurable delays.
 - Different OFF delays.
 - Different forgotten-device safety timeouts.
 - Safety enabled/disabled.
@@ -241,7 +225,7 @@ It executes exactly 100 deterministic scenarios covering:
 
 1. Import the Blueprint.
 2. Select the bathroom sensors, lights, and fan.
-3. For the first test, use Light ON Delay = 0 and Fan ON Delay = 0.
+3. Confirm both automatic ON options are enabled and configure Day Lights, Night Lights and the time window.
 4. Temporarily use Light OFF Delay = 10 sec and Fan OFF Delay = 20 sec.
 5. Enter and confirm both devices start.
 6. Leave and confirm they stop at the configured times.
@@ -249,6 +233,12 @@ It executes exactly 100 deterministic scenarios covering:
 8. While the bathroom is vacant, manually turn the light ON and verify Forgotten Light Safety.
 9. Repeat for the fan.
 10. Restore your production timing values after supervised testing.
+
+## Updating an Existing Installation
+
+Re-import the same Blueprint URL and review existing automations. The night-light field now accepts multiple lights; reselect or save the desired night lights. Old scalar night-light inputs are normalized internally. The Light ON Delay and Fan ON Delay settings are no longer used. OFF delays, safety timeouts, auto-ON toggles and verification options retain their existing input keys.
+
+The motion selector shows motion, occupancy and presence binary sensors. Lighting selectors show lights only. The fan selector shows fan entities and switches to support relay-controlled fans; generic switches cannot automatically be identified as exhaust fans.
 
 ## Import
 

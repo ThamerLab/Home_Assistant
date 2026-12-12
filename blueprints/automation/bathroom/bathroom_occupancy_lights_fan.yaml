@@ -3,8 +3,8 @@ blueprint:
   author: "ThamerLab"
   description: >
     Self-contained bathroom automation with no helper entities required.
-    Supports multiple occupancy sensors, independent light/fan ON and OFF
-    delays, optional automatic startup, forgotten-device safety timeouts,
+    Supports multiple occupancy sensors, immediate light/fan startup, configurable day/night lighting,
+    independent OFF delays, optional automatic startup, forgotten-device safety timeouts,
     startup reconciliation, and ON/OFF state verification.
   domain: automation
   source_url: https://github.com/ThamerLab/Home_Assistant/blob/main/blueprints/automation/bathroom/bathroom_occupancy_lights_fan.yaml
@@ -15,52 +15,58 @@ blueprint:
     occupancy_sensors:
       name: "🚶 Occupancy / Motion Sensors"
       description: >
-        Select one or more binary sensors. Any selected sensor ON means the
+        Select one or more motion, occupancy or presence sensors. Any selected sensor ON means the
         bathroom is occupied. The bathroom is considered vacant only when every
         selected sensor is OFF. Unknown or unavailable sensors prevent automatic
         vacancy shutdown.
       selector:
         entity:
           filter:
-            domain: binary_sensor
+            - domain: binary_sensor
+              device_class: motion
+            - domain: binary_sensor
+              device_class: occupancy
+            - domain: binary_sensor
+              device_class: presence
           multiple: true
 
     lights_to_control:
-      name: "💡 Bathroom Lights"
-      description: "Select the bathroom lights controlled by this Blueprint."
+      name: "☀️ Day Lights"
+      description: "Select daytime lights. Night Lights are also included in daytime operation."
       selector:
         entity:
           filter:
-            domain: light
+            - domain: light
           multiple: true
 
     low_light_entity:
-      name: "🌙 Night Low Light"
+      name: "🌙 Night Lights"
       description: >
-        Select the dedicated low-light fixture. During the configured night
-        window, occupancy turns ON only this light. Outside the night window,
-        occupancy turns ON both the regular bathroom lights and this low light.
+        Select one or more gentle lights. At night, only these lights turn ON;
+        day-only lights turn OFF on occupancy. During the day all selected
+        lights turn ON.
       selector:
         entity:
           filter:
-            domain: light
+            - domain: light
+          multiple: true
 
     night_low_light_start:
-      name: "🌙 Night Low Light Start"
+      name: "🌙 Night Lighting Start"
       description: "Start time for low-light-only automatic lighting."
       default: "23:00:00"
       selector:
         time:
 
     night_low_light_end:
-      name: "☀️ Night Low Light End"
-      description: "End time for low-light-only automatic lighting."
+      name: "☀️ Night Lighting End"
+      description: "End of night lighting. Equal start and end times disable night mode."
       default: "08:00:00"
       selector:
         time:
 
     fan_entities:
-      name: "🌀 Exhaust Fan"
+      name: "🌀 Exhaust Fan / Relay Switch"
       description: >
         Select exhaust-fan targets. Both fan and switch domains are supported,
         including relay-controlled bathroom fans.
@@ -82,30 +88,6 @@ blueprint:
       default: true
       selector:
         boolean:
-
-    light_on_delay:
-      name: "💡 Light ON Delay"
-      description: "Continuous occupancy required before lights are turned ON."
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 900
-          step: 5
-          unit_of_measurement: seconds
-          mode: slider
-
-    fan_on_delay:
-      name: "🌀 Fan ON Delay"
-      description: "Continuous occupancy required before the fan is turned ON."
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 1800
-          step: 10
-          unit_of_measurement: seconds
-          mode: slider
 
     light_off_delay:
       name: "💡 Light OFF Delay"
@@ -221,6 +203,9 @@ variables:
   occupancy_entities: !input occupancy_sensors
   light_entities: !input lights_to_control
   low_light_entity: !input low_light_entity
+  night_lights: "{{ [low_light_entity] if low_light_entity is string else low_light_entity }}"
+  all_light_entities: "{{ (light_entities + night_lights) | unique | list }}"
+  day_only_lights: "{{ light_entities | reject('in', night_lights) | list }}"
   night_start: !input night_low_light_start
   night_end: !input night_low_light_end
   fan_targets: !input fan_entities
@@ -240,8 +225,6 @@ triggers:
           | count > 0
         )
       }}
-    for:
-      seconds: !input light_on_delay
     id: light_on_ready
 
   - trigger: template
@@ -256,17 +239,12 @@ triggers:
           | count > 0
         )
       }}
-    for:
-      seconds: !input fan_on_delay
     id: fan_on_ready
 
   - trigger: template
     value_template: >
       {{
-        expand(occupancy)
-        | rejectattr('state', 'eq', 'off')
-        | list
-        | count == 0
+        (occupancy | count > 0 and expand(occupancy) | selectattr('state', 'eq', 'off') | list | count == occupancy | count)
       }}
     for:
       seconds: !input light_off_delay
@@ -275,10 +253,7 @@ triggers:
   - trigger: template
     value_template: >
       {{
-        expand(occupancy)
-        | rejectattr('state', 'eq', 'off')
-        | list
-        | count == 0
+        (occupancy | count > 0 and expand(occupancy) | selectattr('state', 'eq', 'off') | list | count == occupancy | count)
       }}
     for:
       seconds: !input fan_off_delay
@@ -290,14 +265,11 @@ triggers:
         light_safety
         and
         (
-          expand(occupancy)
-          | rejectattr('state', 'eq', 'off')
-          | list
-          | count == 0
+          (occupancy | count > 0 and expand(occupancy) | selectattr('state', 'eq', 'off') | list | count == occupancy | count)
         )
         and
         (
-          expand(lights + [low_light])
+          expand(lights + ([low_light] if low_light is string else low_light))
           | selectattr('state', 'eq', 'on')
           | list
           | count > 0
@@ -313,10 +285,7 @@ triggers:
         fan_safety
         and
         (
-          expand(occupancy)
-          | rejectattr('state', 'eq', 'off')
-          | list
-          | count == 0
+          (occupancy | count > 0 and expand(occupancy) | selectattr('state', 'eq', 'off') | list | count == occupancy | count)
         )
         and
         (
@@ -347,7 +316,9 @@ actions:
                   - condition: template
                     value_template: >
                       {% set current = now().strftime('%H:%M:%S') %}
-                      {% if night_start < night_end %}
+                      {% if night_start == night_end %}
+                        {{ false }}
+                      {% elif night_start < night_end %}
                         {{ night_start <= current < night_end }}
                       {% else %}
                         {{ current >= night_start or current < night_end }}
@@ -355,24 +326,37 @@ actions:
                 sequence:
                   - action: light.turn_on
                     target:
-                      entity_id: !input low_light_entity
+                      entity_id: "{{ night_lights }}"
 
-                  - wait_template: "{{ is_state(low_light_entity, 'on') }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ day_only_lights | count > 0 }}"
+                    then:
+                      - action: light.turn_off
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ day_only_lights }}"
+
+                  - wait_template: >-
+                      {% set ns = namespace(ok=true) %}
+                      {% for entity in night_lights %}
+                        {% if not is_state(entity, 'on') %}{% set ns.ok = false %}{% endif %}
+                      {% endfor %}
+                      {% for entity in day_only_lights %}
+                        {% if not is_state(entity, 'off') %}{% set ns.ok = false %}{% endif %}
+                      {% endfor %}
+                      {{ ns.ok }}
                     timeout:
                       seconds: "{{ start_verify | int }}"
                     continue_on_timeout: true
             default:
               - action: light.turn_on
                 target:
-                  entity_id: !input lights_to_control
-
-              - action: light.turn_on
-                target:
-                  entity_id: !input low_light_entity
+                  entity_id: "{{ all_light_entities }}"
 
               - wait_template: >
                   {{
-                    expand(light_entities + [low_light_entity])
+                    expand(all_light_entities)
                     | rejectattr('state', 'eq', 'on')
                     | list
                     | count == 0
@@ -390,7 +374,7 @@ actions:
                     data:
                       title: "Bathroom light startup not confirmed"
                       message: >
-                        The expected bathroom lighting did not fully report ON
+                        The expected day/night lighting states were not confirmed
                         within {{ start_verify }} seconds.
 
       - conditions:
@@ -433,25 +417,17 @@ actions:
           - condition: template
             value_template: >
               {{
-                expand(occupancy_entities)
-                | rejectattr('state', 'eq', 'off')
-                | list
-                | count == 0
+                (occupancy_entities | count > 0 and expand(occupancy_entities) | selectattr('state', 'eq', 'off') | list | count == occupancy_entities | count)
               }}
 
           - action: light.turn_off
             continue_on_error: true
             target:
-              entity_id: !input lights_to_control
-
-          - action: light.turn_off
-            continue_on_error: true
-            target:
-              entity_id: !input low_light_entity
+              entity_id: "{{ all_light_entities }}"
 
           - wait_template: >
               {{
-                expand(light_entities + [low_light_entity])
+                expand(all_light_entities)
                 | rejectattr('state', 'eq', 'off')
                 | list
                 | count == 0
@@ -481,10 +457,7 @@ actions:
           - condition: template
             value_template: >
               {{
-                expand(occupancy_entities)
-                | rejectattr('state', 'eq', 'off')
-                | list
-                | count == 0
+                (occupancy_entities | count > 0 and expand(occupancy_entities) | selectattr('state', 'eq', 'off') | list | count == occupancy_entities | count)
               }}
 
           - action: homeassistant.turn_off
@@ -526,10 +499,7 @@ actions:
           - condition: template
             value_template: >
               {{
-                expand(occupancy_entities)
-                | rejectattr('state', 'eq', 'off')
-                | list
-                | count == 0
+                (occupancy_entities | count > 0 and expand(occupancy_entities) | selectattr('state', 'eq', 'off') | list | count == occupancy_entities | count)
               }}
 
           - parallel:
@@ -537,11 +507,7 @@ actions:
                   - action: light.turn_off
                     continue_on_error: true
                     target:
-                      entity_id: !input lights_to_control
-                  - action: light.turn_off
-                    continue_on_error: true
-                    target:
-                      entity_id: !input low_light_entity
+                      entity_id: "{{ all_light_entities }}"
               - sequence:
                   - action: homeassistant.turn_off
                     continue_on_error: true
