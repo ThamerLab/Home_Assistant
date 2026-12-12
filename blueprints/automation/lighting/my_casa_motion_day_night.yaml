@@ -1,0 +1,153 @@
+blueprint:
+  name: 'MY CASA | 💡 إضاءة الحركة — نهار وليل'
+  description: >-
+    **☀️ إضاءة كاملة نهارًا | 🌙 إضاءة هادئة ليلًا**
+
+    يختار النظام مجموعة الإضاءة تلقائيًا عند اكتشاف الحركة حسب الوقت.
+    اختر لمبات الليل من ضمن لمبات النهار حتى تبقى الإضاءة هادئة.
+
+    **مثال:** من 23:00 إلى 06:00 تعمل لمبات الليل فقط، وفي باقي اليوم تعمل لمبات النهار.
+    بعد توقف الحركة تنطفئ الإضاءات المحددة بعد مدة الانتظار.
+
+    💡 عند اكتشاف الحركة ليلًا، يطفئ النظام لمبات النهار غير المختارة لليل.
+    لا تتغير الإضاءة لمجرد حلول وقت الليل؛ يتم اختيار الوضع عند اكتشاف الحركة مجددًا.
+  domain: automation
+  homeassistant:
+    min_version: '2024.6.0'
+  input:
+    devices:
+      name: 'الأجهزة والإضاءة'
+      icon: mdi:motion-sensor
+      input:
+        motion_sensor:
+          name: '🚶 حساس الحركة'
+          description: اختر حساس الحركة الخاص بالغرفة.
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  device_class: motion
+                - domain: binary_sensor
+                  device_class: occupancy
+        day_lights:
+          name: '☀️ إضاءة النهار'
+          description: اختر جميع اللمبات التي تريد تشغيلها في الوضع العادي.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+        night_lights:
+          name: '🌙 إضاءة الليل'
+          description: اختر اللمبات الهادئة فقط، ويفضل أن تكون من ضمن مجموعة النهار.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    schedule:
+      name: 'الفترة الليلية'
+      icon: mdi:weather-night
+      input:
+        night_start:
+          name: '🌙 بداية الوضع الليلي'
+          description: من هذا الوقت تعمل لمبات الليل عند الحركة.
+          default: '23:00:00'
+          selector:
+            time: {}
+        night_end:
+          name: '☀️ نهاية الوضع الليلي'
+          description: عند هذا الوقت يعود الوضع العادي عند الحركة. اختر وقتًا مختلفًا عن البداية.
+          default: '06:00:00'
+          selector:
+            time: {}
+    shutdown:
+      name: 'الإطفاء التلقائي'
+      icon: mdi:timer-outline
+      input:
+        off_delay:
+          name: '⏱️ مدة الانتظار بعد توقف الحركة'
+          description: تبدأ المدة عندما يصبح الحساس غير نشط، وتُلغى إذا عادت الحركة.
+          default: 60
+          selector:
+            number:
+              min: 5
+              max: 1800
+              step: 5
+              unit_of_measurement: s
+              mode: box
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  day_lights: !input day_lights
+  night_lights: !input night_lights
+  night_start: !input night_start
+  night_end: !input night_end
+  day_only_lights: "{{ day_lights | reject('in', night_lights) | list }}"
+  all_lights: "{{ (day_lights + night_lights) | unique | list }}"
+
+trigger:
+  - platform: state
+    entity_id: !input motion_sensor
+    to: 'on'
+    id: motion
+  - platform: state
+    entity_id: !input motion_sensor
+    to: 'off'
+    for:
+      seconds: !input off_delay
+    id: no_motion
+
+action:
+  - choose:
+      - alias: 'اكتشاف الحركة'
+        conditions:
+          - condition: trigger
+            id: motion
+        sequence:
+          - choose:
+              - alias: 'الوضع الليلي'
+                conditions:
+                  - condition: template
+                    value_template: '{{ night_start != night_end }}'
+                  - condition: time
+                    after: !input night_start
+                    before: !input night_end
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: '{{ night_lights | length > 0 }}'
+                    then:
+                      - service: light.turn_on
+                        target:
+                          entity_id: !input night_lights
+                  - if:
+                      - condition: template
+                        value_template: '{{ day_only_lights | length > 0 }}'
+                    then:
+                      - service: light.turn_off
+                        target:
+                          entity_id: '{{ day_only_lights }}'
+            default:
+              - if:
+                  - condition: template
+                    value_template: '{{ day_lights | length > 0 }}'
+                then:
+                  - service: light.turn_on
+                    target:
+                      entity_id: !input day_lights
+      - alias: 'انتهاء الحركة والانتظار'
+        conditions:
+          - condition: trigger
+            id: no_motion
+          - condition: state
+            entity_id: !input motion_sensor
+            state: 'off'
+          - condition: template
+            value_template: '{{ all_lights | length > 0 }}'
+        sequence:
+          - service: light.turn_off
+            target:
+              entity_id: '{{ all_lights }}'
