@@ -1,0 +1,549 @@
+blueprint:
+  name: "🧺 MY CASA — Smart Laundry Notification Engine"
+  description: |
+    محرك إشعارات مشترك لغسالة LG عبر SmartThinQ. إشعارات عربية مباشرة إلى جوال ثامر وجوال حصة.
+    
+    يدعم بدء الدورة، وقت الانتهاء التقديري، قرب الانتهاء، انتهاء الدورة المؤكد،
+    الاستدلال الحذر على الانتهاء عند تأخر LG، التذكيرات المشتركة، التأجيل،
+    الأخطاء، تعطل الاتصال وتنظيف الحوض.
+    
+    **الذاكرة:** أنشئ Helper من نوع Text باسم Laundry Engine Memory، الحد الأقصى 255
+    حرفًا، دون قيمة ابتدائية ثابتة، واختره أدناه. لكل نسخة Helper مستقل.
+    يُحفظ سجل الدورة تلقائيًا ويُستعاد بعد إعادة تشغيل Home Assistant.
+    
+    **الباب:** الافتراضي تأكيد إخراج الملابس من الإشعار فقط. لا تفعّل قراءة LG
+    حتى تتحقق عمليًا من قيمة door_open والباب مفتوح ومغلق؛ ظهرت في السجل السابق
+    قيمة on أثناء قفل الباب. لا يستخدم المحرك حساس حركة الغرفة لإثبات إخراج الملابس.
+    
+    لا يشغّل الغسالة أو يوقفها، ولا يغيّر برامجها. توقيت الإشعار مرهون بتحديث كيانات LG.
+  domain: automation
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    phones:
+      name: "📱 مستلمو الإشعارات"
+      icon: mdi:cellphone-message
+      input:
+        thamer_phone:
+          name: جوال ثامر
+          description: اختر جوالك المسجل في تطبيق Home Assistant Companion.
+          selector:
+            device:
+              integration: mobile_app
+        hessa_phone:
+          name: جوال حصة
+          description: اختر جوال حصة المسجل في التطبيق. التأكيد من أحدكما يوقف التذكير للجميع.
+          selector:
+            device:
+              integration: mobile_app
+    appliance:
+      name: "🧺 الغسالة والذاكرة"
+      icon: mdi:washing-machine
+      input:
+        washer:
+          name: كيان الغسالة الرئيسي
+          default: sensor.washer
+          selector:
+            entity:
+              domain: sensor
+        run_state:
+          name: مرحلة الغسيل
+          default: sensor.washer_run_state
+          selector:
+            entity:
+              domain: sensor
+        completed:
+          name: حساس اكتمال الغسيل
+          default: binary_sensor.washer_run_completed
+          selector:
+            entity:
+              domain: binary_sensor
+        error:
+          name: حساس الخطأ
+          default: binary_sensor.washer_error_state
+          selector:
+            entity:
+              domain: binary_sensor
+        memory:
+          name: ذاكرة المحرك
+          description: اختر Text Helper بحد أقصى 255 حرفًا، مخصص لهذه النسخة فقط.
+          selector:
+            entity:
+              domain: input_text
+        appliance_name:
+          name: اسم الجهاز في الإشعارات
+          default: غسالة الملابس
+          selector:
+            text:
+    timing:
+      name: "⏱️ التذكيرات"
+      icon: mdi:bell-ring-outline
+      collapsed: true
+      input:
+        warn_minutes:
+          name: إشعار قرب انتهاء الغسيل بالدقائق (0 لتعطيله)
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: box
+        first_reminder:
+          name: أول تذكير بعد انتهاء الدورة
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 180
+              step: 1
+              unit_of_measurement: min
+              mode: box
+        repeat_reminder:
+          name: الفاصل بين التذكيرات
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 180
+              step: 5
+              unit_of_measurement: min
+              mode: box
+        max_reminders:
+          name: أقصى عدد للتذكيرات التلقائية (0 لإيقافها)
+          default: 6
+          selector:
+            number:
+              min: 0
+              max: 20
+              step: 1
+              mode: box
+        snooze_minutes:
+          name: مدة التأجيل من الإشعار
+          default: 15
+          selector:
+            number:
+              min: 5
+              max: 120
+              step: 5
+              unit_of_measurement: min
+              mode: box
+        quiet_enabled:
+          name: إيقاف تذكيرات الملابس فقط في وقت الهدوء
+          default: true
+          selector:
+            boolean:
+        quiet_start:
+          name: بداية الهدوء
+          default: "23:00:00"
+          selector:
+            time:
+        quiet_end:
+          name: نهاية الهدوء
+          default: "07:00:00"
+          selector:
+            time:
+    advanced:
+      name: "⚙️ الموثوقية والصيانة"
+      icon: mdi:shield-check-outline
+      collapsed: true
+      input:
+        door_mode:
+          name: طريقة إيقاف تذكير الملابس
+          description: |
+            تجنب تفعيل LG قبل التحقق من القيمة. يتطلب الإيقاف التلقائي رصد باب مغلق
+            بعد نهاية الدورة ثم مفتوح مع قفل غير نشط. زر التأكيد يعمل دائمًا.
+          default: manual
+          selector:
+            select:
+              options:
+                - label: تأكيد من الإشعار فقط (موصى به حاليًا)
+                  value: manual
+                - label: LG — door_open = on عند فتح الباب
+                  value: lg_on
+                - label: LG — door_open = off عند فتح الباب
+                  value: lg_off
+        fallback_enabled:
+          name: استدلال احتياطي على انتهاء الغسيل عند تأخر LG
+          description: يشترط رصد دورة نشطة ثم توقفًا مستقرًا قرب موعد الانتهاء. الإشعار يوضح أن النتيجة غير مؤكدة.
+          default: true
+          selector:
+            boolean:
+        offline_minutes:
+          name: تنبيه فقد الاتصال أثناء دورة نشطة (0 لتعطيله)
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: box
+        overdue_minutes:
+          name: تنبيه تأخر الدورة عن تقديرها (0 لتعطيله)
+          default: 15
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 5
+              unit_of_measurement: min
+              mode: box
+        tubclean_threshold:
+          name: عدد الدورات قبل تذكير تنظيف الحوض (0 لتعطيله)
+          description: حد اختياري وليس توصية صيانة خاصة بطراز LG.
+          default: 40
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 5
+              mode: box
+
+mode: queued
+max: 25
+max_exceeded: silent
+
+variables:
+  washer_entity: !input washer
+  phase_entity: !input run_state
+  done_entity: !input completed
+  error_entity: !input error
+  memory_entity: !input memory
+  device_label: !input appliance_name
+  near_minutes: !input warn_minutes
+  first_min: !input first_reminder
+  repeat_min: !input repeat_reminder
+  reminder_limit: !input max_reminders
+  snooze_min: !input snooze_minutes
+  quiet_on: !input quiet_enabled
+  quiet_from: !input quiet_start
+  quiet_to: !input quiet_end
+  door_setting: !input door_mode
+  fallback_on: !input fallback_enabled
+  offline_min: !input offline_minutes
+  overdue_min: !input overdue_minutes
+  clean_count: !input tubclean_threshold
+
+trigger:
+  # No from/to filter: react to attribute-only changes including remain_time and door_open.
+  - platform: state
+    entity_id: !input washer
+    id: washer
+  - platform: state
+    entity_id: !input run_state
+    id: phase
+  - platform: state
+    entity_id: !input completed
+    id: completed
+  - platform: state
+    entity_id: !input error
+    id: error
+  - platform: time_pattern
+    minutes: "/1"
+    id: tick
+  - platform: homeassistant
+    event: start
+    id: restore
+  - platform: event
+    event_type: mobile_app_notification_action
+    id: mobile
+
+condition: []
+
+action:
+  # All state reads happen inside the queued action, not before queuing.
+  - condition: template
+    value_template: >
+      {{ states(memory_entity) not in ['unknown','unavailable'] }}
+  - variables:
+      raw_memory: "{{ states(memory_entity) }}"
+      prefix: "{{ 'MY_CASA_LAUNDRY_' ~ memory_entity | replace('.', '_') }}"
+      clicked: >
+        {{ trigger.event.data.action | default('') if trigger is defined and trigger.id | default('') == 'mobile' else '' }}
+      is_mobile: "{{ trigger is defined and trigger.id | default('') == 'mobile' }}"
+      completed_edge: >
+        {{ trigger is defined and trigger.id | default('') == 'completed'
+          and trigger.from_state is not none and trigger.to_state is not none
+          and trigger.from_state.state == 'off' and trigger.to_state.state == 'on' }}
+  # Reject unrelated actions from every other notification automation.
+  - condition: template
+    value_template: "{{ not is_mobile or clicked.startswith(prefix ~ '_') }}"
+  - variables:
+      previous: >
+        {% set parsed = raw_memory[3:] | from_json(default=[]) if raw_memory.startswith('v1:') else [] %}
+        {{ parsed if parsed is sequence and parsed is not string and parsed | length == 16
+           else [0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0] }}
+      plan: >
+        {# p: 0 idle, 1 active, 2 awaiting unloading, 3 acknowledged, 4 stopped without confirmation.
+           Memory order: p,c,w,e,v,s,f,n,r,k,d,u,o,l,x,m.
+           All fields are integers; prefix prevents native JSON conversion in input_text. #}
+        {% set ns = namespace(p=previous[0]|int, c=previous[1]|int, w=previous[2]|int,
+            e=previous[3]|int, v=previous[4]|int, s=previous[5]|int,
+            f=previous[6]|int, n=previous[7]|int, r=previous[8]|int,
+            k=previous[9]|int, d=previous[10]|int, u=previous[11]|int,
+            o=previous[12]|int, l=previous[13]|int, x=previous[14]|int,
+            m=previous[15]|int, events=[], finish=0, ack=false, started=false, corrected=false) %}
+        {% set t = as_timestamp(now()) | int %}
+        {% set bad = ['unknown','unavailable','none','-',''] %}
+        {% set main = states(washer_entity) | lower | trim %}
+        {% set current = states(phase_entity) | lower | trim %}
+        {% set phase = (state_attr(washer_entity,'run_state') | string | lower | trim)
+            if current in bad else current %}
+        {% set valid = main not in bad %}
+        {% set active = valid and main == 'on' and phase in
+            ['wash','washing','rinse','rinsing','spin','spinning','dry','drying','sensing',
+             'detecting','load sensing','prewash','pre wash','pre-wash','soaking','soak',
+             'running','steam','steam washing','draining','drain','water supply','heating'] %}
+        {% set terminal = valid and phase in
+            ['end','finished','finish','complete','completed','cycle complete','cycle completed',
+             'cycle finished','wash complete','wash completed','end of cycle','end of wash'] %}
+        {% set paused = valid and phase in ['pause','paused','pause mode','delay start','reservation','reserved','delay'] %}
+        {% set stopped = valid and not active and not paused and
+            (main == 'off' or phase in ['off','power off','idle','standby','stop','stopped','ready','initial']) %}
+        {% set done_raw = states(done_entity) %}
+        {% set done_attr = state_attr(washer_entity,'run_completed') | string | lower %}
+        {% set complete = done_raw == 'on' or (valid and done_attr in ['on','true','1']) %}
+        {% set done_known_off = done_raw == 'off' or (valid and done_attr in ['off','false','0']) %}
+        {% set confirmed = terminal or (complete and (not active or completed_edge)) %}
+        {% set er = states(error_entity) %}
+        {% set error_attr = state_attr(washer_entity,'error_state') | string | lower %}
+        {% set has_error = er == 'on' or (valid and error_attr in ['on','true','1']) %}
+        {% set error_clear = not has_error and (er == 'off' or (valid and error_attr in ['off','false','0'])) %}
+        {% set parts = (state_attr(washer_entity,'remain_time') | string).split(':') %}
+        {% set rem = -1 %}
+        {% if parts | length == 3 and parts | map('int', -1) | min >= 0 %}
+          {% set rem = (parts[0]|int)*3600 + (parts[1]|int)*60 + (parts[2]|int) %}
+        {% elif parts | length == 2 and parts | map('int', -1) | min >= 0 %}
+          {% set rem = (parts[0]|int)*3600 + (parts[1]|int)*60 %}
+        {% endif %}
+        {% set course_raw = state_attr(washer_entity,'current_course') | string %}
+        {% set course = {'AI Wash':'غسيل ذكي','Cotton':'قطن','Duvet':'لحاف','TurboWash39':'غسيل سريع 39',
+                        'Allergy Care':'عناية بالحساسية','Spin Only':'عصر فقط','Tub Clean':'تنظيف الحوض',
+                        'Intensive':'مكثف'}.get(course_raw, course_raw) %}
+        {% set course_text = (' • ' ~ course) if course_raw|lower not in bad else '' %}
+        {% set remaining_text = (('حوالي ' ~ ((rem/60)|round(0,'ceil')|int) ~ ' دقيقة') if rem >= 0 else 'غير معروف') %}
+        {% set finish_text = (now()+timedelta(seconds=rem)).strftime('%H:%M') if rem >= 0 else 'غير معروف' %}
+        {% set quiet_a = today_at(quiet_from) %}
+        {% set quiet_b = today_at(quiet_to) %}
+        {% set quiet = quiet_on and ((quiet_a <= now() < quiet_b) if quiet_a < quiet_b
+           else (now() >= quiet_a or now() < quiet_b) if quiet_a > quiet_b else false) %}
+        {% set door = state_attr(washer_entity,'door_open') | string | lower %}
+        {% set lock = state_attr(washer_entity,'door_lock') | string | lower %}
+        {% set door_valid = valid and door in ['on','off','true','false','1','0'] and lock in ['off','false','0']
+             and door_setting in ['lg_on','lg_off'] %}
+        {% set door_is_on = door in ['on','true','1'] %}
+        {% set door_open = door_valid and ((door_is_on and door_setting == 'lg_on') or
+            (not door_is_on and door_setting == 'lg_off')) %}
+        {% set clean = state_attr(washer_entity,'tubclean_count') | int(-1) %}
+        {% set tag = prefix ~ '_status' %}
+        {% set mobile_event = is_mobile %}
+        {% set done_action = prefix ~ '_DONE_' ~ ns.c %}
+        {% set delay_action = prefix ~ '_SNOOZE_' ~ ns.c %}
+
+        {# A stale notification or duplicate button event cannot affect a different cycle. #}
+        {% if mobile_event %}
+          {% if ns.p == 2 and clicked == done_action %}
+            {% set ns.ack = true %}
+          {% elif ns.p == 2 and clicked == delay_action and reminder_limit|int > 0 %}
+            {% set ns.n = t + (snooze_min|int)*60 %}
+            {% if reminder_limit|int > 0 %}
+              {% set ns.r = [ns.r, (reminder_limit|int)-1] | min %}
+            {% endif %}
+            {% set ns.events = ns.events + [dict(title='⏰ تم التأجيل',
+                message='سنذكركما بعد ' ~ (snooze_min|int) ~ ' دقيقة (مع مراعاة ساعات الهدوء).',
+                tag=tag, buttons=true)] %}
+          {% endif %}
+        {% else %}
+          {# Once per error episode; never reset merely because the integration is unavailable. #}
+          {% if has_error and ns.x == 0 %}
+            {% set ns.x = 1 %}
+            {% set msg = state_attr(washer_entity,'error_message') | string %}
+            {% set ns.events = ns.events + [dict(title='⚠️ خطأ في ' ~ device_label,
+                message=('الغسالة أبلغت عن خطأ: ' ~ msg) if msg|lower not in bad
+                  else 'الغسالة أبلغت عن خطأ. تحقق من شاشة الجهاز.',
+                tag=prefix ~ '_error', buttons=false)] %}
+          {% elif error_clear %}
+            {% set ns.x = 0 %}
+          {% endif %}
+          {% if clean >= 0 and clean < clean_count|int %}
+            {% set ns.m = 0 %}
+          {% endif %}
+
+          {# Start only from a genuine operating phase, never from power-on or delayed start. #}
+          {% if ns.p != 1 and active and not complete and done_known_off
+                and (ns.p not in [2,3] or t-ns.f >= 60) %}
+            {% set ns.p = 1 %}
+            {% set ns.c = [t,ns.c+1] | max %}
+            {% set ns.w = 1 if near_minutes|int > 0 and rem >= 0 and rem <= (near_minutes|int)*60 else 0 %}
+            {% set ns.e = t+rem if rem >= 0 else 0 %}
+            {% set ns.v = rem %}
+            {% set ns.s = 0 %}{% set ns.f = 0 %}{% set ns.n = 0 %}{% set ns.r = 0 %}
+            {% set ns.k = 0 %}{% set ns.d = 0 %}{% set ns.u=0 %}{% set ns.o=0 %}{% set ns.l=0 %}
+            {% set ns.started = true %}
+            {% set ns.events = ns.events + [dict(title='🧺 ' ~ device_label ~ ' تعمل الآن',
+                message='تم رصد دورة غسيل' ~ course_text ~ '. المتبقي: ' ~ remaining_text
+                    ~ '. الانتهاء المتوقع: ' ~ finish_text ~ '.',
+                tag=tag, buttons=false)] %}
+          {% endif %}
+
+          {% if ns.p == 1 %}
+            {# Explicit completion is authoritative; timer expiry or loss of telemetry is not. #}
+            {% if confirmed and not ns.started %}
+              {% set ns.finish = 1 %}
+            {% elif active %}
+              {% set ns.s = 0 %}
+              {% if rem >= 0 and (rem != ns.v or ns.e == 0) %}
+                {% set ns.v = rem %}{% set ns.e = t+rem %}
+              {% endif %}
+              {% if not ns.started and near_minutes|int > 0 and ns.w == 0 and rem > 0
+                 and rem <= (near_minutes|int)*60 %}
+                {% set ns.w = 1 %}
+                {% set ns.events = ns.events + [dict(title='⏳ قرب انتهاء الغسيل',
+                    message='متبقي ' ~ remaining_text ~ '. الانتهاء المتوقع: ' ~ finish_text ~ '.',
+                    tag=tag, buttons=false)] %}
+              {% endif %}
+              {% if overdue_min|int > 0 and ns.e > 0 and t >= ns.e+(overdue_min|int)*60
+                    and ns.l == 0 %}
+                {% set ns.l = 1 %}
+                {% set ns.events = ns.events + [dict(title='⌛ تأخر تحديث حالة الغسيل',
+                    message='تجاوزت الدورة الوقت التقديري ولم يصل تأكيد انتهائها. قد تكون الغسالة لا تزال تعمل، أو تأخرت بيانات LG.',
+                    tag=prefix ~ '_connection', buttons=false)] %}
+              {% endif %}
+            {% elif stopped %}
+              {% if ns.s == 0 %}{% set ns.s = t %}{% endif %}
+              {% if fallback_on and not has_error and ns.v >= 0 and ns.v <= 600 and ns.e > 0
+                    and t >= ns.e-60 and t-ns.s >= 180 %}
+                {% set ns.finish = 2 %}
+              {% elif t-ns.s >= 300 and (ns.v < 0 or ns.v > 600 or ns.e == 0 or t >= ns.e+180 or has_error) %}
+                {% set ns.p = 4 %}
+                {% set ns.events = ns.events + [dict(title='ℹ️ توقفت ' ~ device_label,
+                    message='لم يصل تأكيد انتهاء الدورة. تحقق من الغسالة؛ لن نعتبرها دورة مكتملة تلقائيًا.',
+                    tag=tag, buttons=false)] %}
+              {% endif %}
+            {% else %}
+              {% set ns.s = 0 %}
+            {% endif %}
+
+            {# Offline must be genuinely unknown/unavailable for a sustained period during a cycle. #}
+            {% if not valid %}
+              {% if ns.u == 0 %}{% set ns.u=t %}{% endif %}
+              {% if offline_min|int > 0 and ns.o == 0 and t-ns.u >= (offline_min|int)*60 %}
+                {% set ns.o=1 %}
+                {% set ns.events = ns.events + [dict(title='📡 بيانات الغسالة غير متاحة',
+                    message='انقطع تحديث حالة الغسالة أثناء الدورة. لن نرسل إشعار انتهاء بناءً على الانقطاع فقط.',
+                    tag=prefix ~ '_connection', buttons=false)] %}
+              {% endif %}
+            {% else %}
+              {% if ns.o == 1 %}
+                {% set ns.events = ns.events + [dict(title='🟢 عاد اتصال الغسالة',
+                    message='استؤنف تحديث حالة الغسالة.',
+                    tag=prefix ~ '_connection', buttons=false)] %}
+              {% endif %}
+              {% set ns.u=0 %}{% set ns.o=0 %}
+            {% endif %}
+          {% elif ns.p == 4 and confirmed %}
+            {# Late trustworthy completion may resolve a previously uncertain stop. #}
+            {% set ns.finish = 1 %}
+          {% elif ns.p == 2 and ns.k == 1 and confirmed %}
+            {% set ns.k=0 %}{% set ns.corrected=true %}
+            {% set ns.events = ns.events + [dict(title='✅ تأكد انتهاء الغسيل',
+                message='وصل الآن تأكيد انتهاء الغسيل من LG. أخرج الملابس أو اضغط زر التأكيد بعد إخراجها.',
+                tag=tag, buttons=true)] %}
+          {% endif %}
+
+          {% if ns.finish > 0 %}
+            {% set ns.p=2 %}{% set ns.k=1 if ns.finish == 2 else 0 %}
+            {% set ns.f=t %}{% set ns.n=t+(first_min|int)*60 %}{% set ns.r=0 %}{% set ns.s=0 %}
+            {% set ns.d=1 if door_valid and not door_open else 0 %}
+            {% set ns.events = ns.events + [dict(
+                title='✅ انتهى الغسيل' if ns.finish == 1 else 'ℹ️ يُرجّح انتهاء الغسيل',
+                message='الغسيل انتهى، حان وقت إخراج الملابس.' if ns.finish == 1
+                   else 'توقفت الغسالة قرب الموعد المتوقع، لكن LG لم يؤكد الانتهاء. تحقق منها.',
+                tag=tag, buttons=true)] %}
+            {% if ns.finish == 1 and clean_count|int > 0 and clean >= clean_count|int and ns.m == 0 %}
+              {% set ns.m=1 %}
+              {% set ns.events = ns.events + [dict(title='🧼 تذكير تنظيف الحوض',
+                  message='عداد تنظيف الحوض: ' ~ clean ~ ' دورة. تحقق من توصيات جهازك وشغّل برنامج تنظيف الحوض عند الحاجة.',
+                  tag=prefix ~ '_maintenance', buttons=false)] %}
+            {% endif %}
+          {% endif %}
+
+          {# Door detection is opt-in and requires a closed reading followed by an unlocked open reading. #}
+          {% if ns.p == 2 and ns.finish == 0 and door_valid %}
+            {% if not door_open %}
+              {% set ns.d=1 %}
+            {% elif ns.d == 1 %}
+              {% set ns.ack=true %}
+            {% endif %}
+          {% endif %}
+
+          {# Reminders are shared, bounded, and persisted. Quiet time pauses only reminders. #}
+          {% if ns.p == 2 and not ns.ack and not ns.corrected and not quiet and reminder_limit|int > 0
+              and ns.r < reminder_limit|int and ns.n > 0 and t >= ns.n %}
+            {% set ns.r=ns.r+1 %}
+            {% set ns.n=t+(repeat_min|int)*60 %}
+            {% set elapsed=[0,((t-ns.f)/60)|int] | max %}
+            {% set ns.events = ns.events + [dict(title='🔔 تذكير الملابس',
+                message=('مرّ ' ~ elapsed ~ ' دقيقة منذ رصد التوقف المحتمل؛ تحقق من الغسالة.')
+                  if ns.k == 1 else ('مرّ ' ~ elapsed ~ ' دقيقة على انتهاء الغسيل، ولم يتم تأكيد إخراج الملابس بعد.'),
+                tag=tag, buttons=true)] %}
+          {% endif %}
+        {% endif %}
+
+        {% if ns.ack and ns.p == 2 %}
+          {% set ns.p=3 %}{% set ns.n=0 %}{% set ns.d=0 %}
+          {% set ns.events = ns.events + [dict(title='🧺 أُغلقت متابعة الغسيل',
+              message='تم تأكيد إخراج الملابس. أُوقفت التذكيرات لكما.' if mobile_event
+                  else 'رُصد فتح باب الغسالة بعد انتهاء الدورة. أُوقفت التذكيرات لكما.',
+              tag=tag, buttons=false)] %}
+        {% endif %}
+        {{ dict(memory=[ns.p,ns.c,ns.w,ns.e,ns.v,ns.s,ns.f,ns.n,ns.r,ns.k,ns.d,ns.u,ns.o,ns.l,ns.x,ns.m],
+           cycle=ns.c, events=ns.events) }}
+      updated_memory: "{{ 'v1:' ~ (plan.memory | to_json) }}"
+  - if:
+      - condition: template
+        value_template: "{{ updated_memory | length > state_attr(memory_entity,'max') | int(255) }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ prefix ~ '_config' }}"
+          title: "MY CASA — ذاكرة محرك الغسيل"
+          message: "ارفع الحد الأقصى للـ Text Helper إلى 255 حرفًا لكي يحفظ المحرك حالة الدورة."
+      - stop: "Laundry helper is too short"
+  - if:
+      - condition: template
+        value_template: "{{ updated_memory != raw_memory }}"
+    then:
+      - action: input_text.set_value
+        target:
+          entity_id: !input memory
+        data:
+          value: "{{ updated_memory }}"
+  - repeat:
+      for_each: "{{ plan.events }}"
+      sequence:
+        - variables:
+            push_data: >
+              {{ dict(tag=repeat.item.tag, group=prefix, actions=(
+                  [dict(action=prefix ~ '_DONE_' ~ plan.cycle, title='تم إخراج الملابس')]
+                  + ([dict(action=prefix ~ '_SNOOZE_' ~ plan.cycle,
+                      title='ذكّرني بعد ' ~ (snooze_min|int) ~ ' د')] if reminder_limit|int > 0 else [])
+                ) if repeat.item.buttons else []) }}
+        - alias: إشعار جوال ثامر
+          device_id: !input thamer_phone
+          domain: mobile_app
+          type: notify
+          title: "{{ repeat.item.title }}"
+          message: "{{ repeat.item.message }}"
+          data: "{{ push_data }}"
+          continue_on_error: true
+        - alias: إشعار جوال حصة
+          device_id: !input hessa_phone
+          domain: mobile_app
+          type: notify
+          title: "{{ repeat.item.title }}"
+          message: "{{ repeat.item.message }}"
+          data: "{{ push_data }}"
+          continue_on_error: true
